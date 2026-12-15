@@ -7,6 +7,12 @@ All your closed agent sessions in one list: Claude Code, Codex, Grok, OpenCode a
 > [!NOTE]
 > This is a mod for the Herdr **desktop app** (`herdr-app`), not for Herdr in the terminal (`herdr`).
 
+## Remote spaces
+
+The panel follows the selected space's machine. **All spaces** lists closed sessions on that machine only. Resume checks the session there and opens a tab on the same machine, creating a space there if necessary.
+
+Install the mod on the computer running the Herdr window. Each remote core needs Python 3, Git for worktree matching, and the agent CLI for resuming. The window runs its bundled reader through Herdr's `exec` with `on` set to the machine name. No remote mod installation is required.
+
 ## What it does
 
 - **Lists your closed sessions**, newest first, each with where it ran and its branch when that isn't `main`: from this folder, this space (its repository with all its worktrees) or all spaces.
@@ -23,7 +29,7 @@ All your closed agent sessions in one list: Claude Code, Codex, Grok, OpenCode a
 
 Ask an agent in the Herdr desktop app:
 
-> Add the Herdr mod from https://github.com/inlet/herdr-sessions, with an "Agents" button in the tab bar that opens it in the side panel.
+> Add the Herdr mod from https://github.com/HRXWEB/herdr-sessions, with an "Agents" button in the tab bar that opens it in the side panel.
 
 <details>
 <summary>Or install it by hand</summary>
@@ -31,7 +37,7 @@ Ask an agent in the Herdr desktop app:
 1. Copy the mod into Herdr and check it:
 
    ```sh
-   git clone https://github.com/inlet/herdr-sessions
+   git clone https://github.com/HRXWEB/herdr-sessions
    cp -R herdr-sessions/mods/sessions-history ~/.config/herdr-app/mods/
    herdr-app check ~/.config/herdr-app/mods/sessions-history
    ```
@@ -73,7 +79,9 @@ To update, copy the new `mods/sessions-history` folder over the old one. To remo
 
 ## Privacy
 
-Everything stays on your computer, except the summaries. For a session without a recap of its own, the panel sends the conversation's text (without tool output) to Claude through your own `claude` program. That counts towards your Claude usage. It also happens in the background for the twenty newest sessions. Each summary is saved, so a session is only summarized again when it changes.
+Remote sessions are parsed on their host. The panel receives metadata including titles, descriptions, paths and context measurements. The metadata cache lives at `~/.cache/herdr-sessions-history/meta.json` on that host. Remote sessions use their existing descriptions without generating Claude summaries.
+
+For local sessions, the following summary behavior applies. For a session without a recap of its own, the panel sends the conversation's text (without tool output) to Claude through your own `claude` program. That counts towards your Claude usage. It also happens in the background for the twenty newest sessions. Each summary is saved, so a session is only summarized again when it changes.
 
 ## License
 

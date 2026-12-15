@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +11,30 @@ reader = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(reader)
 
 class ReaderTests(unittest.TestCase):
+    def test_remote_reader_uses_target_home_and_validates_there(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            project = root / '.claude/projects/example'
+            project.mkdir(parents=True)
+            sid = '12345678-1234-1234-1234-123456789abc'
+            transcript = project / (sid + '.jsonl')
+            transcript.write_text(json.dumps({'type':'user', 'cwd':d, 'message':{'content':'Hello'}}))
+            source = Path(reader.__file__).read_text()
+
+            def remote(*args):
+                return subprocess.run([sys.executable, '-I', '-c', source, '--remote', *args],
+                                      env={'HOME':d, 'PATH':'/usr/bin:/bin'}, capture_output=True, text=True)
+
+            result = remote()
+            self.assertEqual(result.returncode, 0, result.stderr)
+            home, row = map(json.loads, result.stdout.splitlines())
+            self.assertEqual(home, d)
+            self.assertEqual(row['id'], sid)
+            self.assertTrue((root / '.cache/herdr-sessions-history/meta.json').is_file())
+            self.assertEqual(remote('--validate', d, sid).returncode, 0)
+            transcript.unlink()
+            self.assertIn('Session file missing', remote('--validate', d, sid).stderr)
+
     def test_metadata_and_subagents(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d); project = root / 'project'; project.mkdir()

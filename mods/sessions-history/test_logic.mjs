@@ -3,7 +3,7 @@ import { resumeArgs, filterSessions } from './logic.mjs';
 // Started with --dangerously-skip-permissions, so it resumes with it.
 const s = {id:'12345678-1234-1234-1234-123456789abc', cwd:'/original', exists:true, title:'Hello', startMode:'bypassPermissions'};
 assert.deepEqual(resumeArgs(s, {id:'local', machine:null}), {space:'local', folder:'/original', name:'Hello', argv:['claude','--resume',s.id,'--dangerously-skip-permissions']});
-assert.throws(()=>resumeArgs(s,{id:'remote',machine:'vps'}), /local/);
+assert.throws(()=>resumeArgs(s,{id:'remote',machine:'vps'}), /different machines/);
 assert.throws(()=>resumeArgs({...s,exists:false},{id:'local',machine:null}), /Project folder/);
 assert.throws(()=>resumeArgs({...s,id:'bad'},{id:'local',machine:null}), /session ID/);
 // A scope: { folder } is exactly that folder (This folder), { repo } every folder of that repository and
@@ -261,3 +261,22 @@ console.log('all pure assertions passed; no agent launched');
 assert.equal(logic.repoFromGit('/code/shop/.git\n/w/shop/feat\n'), '/code/shop');
 assert.equal(logic.repoFromGit('/srv/shop.git\n/w/shop/feat\n'), '/srv/shop.git');
 assert.equal(logic.repoFromGit(''), null);
+
+{
+  const remote = {...s, machine:'mbp14', program:'codex'};
+  const local = {id:'local', folder:s.cwd, machine:null};
+  const target = {...local, id:'mbp14/sp1', machine:'mbp14', name:'Remote'};
+  const other = {...target, id:'mba/sp1', machine:'mba'};
+  const candidates = [local, other, target];
+  const plan = logic.resumePlan(remote, candidates, [], local.id);
+  assert.equal(plan.command, 'tab.new');
+  assert.equal(plan.args.space, target.id);
+  assert.deepEqual(plan.args.argv, ['codex', '--no-daemon', 'resume', s.id]);
+  assert.equal(logic.resumeHint(remote, candidates, [], local.id).text, 'in Remote');
+  assert.throws(() => resumeArgs(remote, local), /different machines/);
+  const fresh = logic.resumePlan(remote, [local, other], [], local.id);
+  assert.equal(fresh.command, 'space.new');
+  assert.equal(fresh.args.machine, 'mbp14');
+  assert.deepEqual(logic.spaceFolders(candidates, [], 'mbp14'), [s.cwd]);
+  assert.equal(logic.spacePlaces(candidates, [], {[s.cwd]:{repo:'test'}}, 'mbp14').size, 1);
+}

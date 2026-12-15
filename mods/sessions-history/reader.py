@@ -740,6 +740,16 @@ def known(sid, at):
 
 if __name__ == '__main__':
     at = locations()
+    if sys.argv[1:2] == ['--remote']:
+        # Resolve paths in the core's environment, including when the window uses a different home.
+        os.umask(0o077)
+        root = Path(os.environ.get('HERDR_APP_HOME') or Path.home() / '.config/herdr-app')
+        del sys.argv[1]
+        if len(sys.argv) == 1:
+            print(json.dumps(str(Path.home())), flush=True)
+            sys.argv.append(str(Path.home() / '.cache/herdr-sessions-history/meta.json'))
+        elif sys.argv[1] == '--context':
+            sys.argv.insert(2, str(root / 'data/sessions-history/context'))
     if len(sys.argv) == 2 and sys.argv[1] == '--active':
         print(json.dumps(sorted(open_ids(at))))
     elif len(sys.argv) == 4 and sys.argv[1] == '--context':

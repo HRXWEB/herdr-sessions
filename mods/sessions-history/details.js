@@ -5,8 +5,8 @@ import { formatSessionTime, contextLabel, compactDescription, ago, formatDuratio
 import { button, placeLine, branchIcon, agentIcon } from './ui.js';
 
 // The full folder, with home as ~.
-function folder(path) {
-  const h = home().replace(/\/+$/, '');
+function folder(path, userHome = home()) {
+  const h = userHome.replace(/\/+$/, '');
   if (typeof path !== 'string' || !path) return 'Unknown';
   return path === h || path.startsWith(h + '/') ? '~' + path.slice(h.length) : path;
 }
@@ -64,7 +64,7 @@ export function sessionDetail(s, st, t, { back, resume, copy }) {
           // The permission mode it started in (Claude Code's, Grok's YOLO): Resume starts it in that mode again.
           .when(Boolean(s.startMode), el => el.child(fact('Started in', modeLabel(s.startMode))))
           // min_w(0): a long path wraps instead of running out of the panel.
-          .child(fact('Folder', h_flex().gap(6).flex_wrap().child(div().min_w(0).child(folder(s.cwd)))
+          .child(fact('Folder', h_flex().gap(6).flex_wrap().child(div().min_w(0).child(folder(s.cwd, st.userHome)))
             .when(!s.exists, el => el.child(div().text_color(t.ansi1).child('missing')))))
           .when(Boolean(s.branch), el => el.child(fact('Branch', s.branch === 'HEAD' ? 'none (detached HEAD)'
             // The icon on the first line of a branch that wraps: 13px centered in a 12px line (×1.618).

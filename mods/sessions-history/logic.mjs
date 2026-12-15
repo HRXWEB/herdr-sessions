@@ -33,7 +33,7 @@ const validId = (harness, session) => (harness.id ?? UUID).test(session.id ?? ''
 // For people: "Codex"; a harness without an entry by its key.
 export const harnessName = session => harnessOf(session)?.name ?? session.program;
 export function resumeArgs(session, space) {
-  if (!space || space.machine) throw new Error('Select a local space to resume in.');
+  if (!space || (space.machine || null) !== (session.machine || null)) throw new Error('Session and space belong to different machines.');
   if (!session.cwd || !session.exists) throw new Error('Project folder missing or cwd unknown.');
   const harness = harnessOf(session);
   if (!harness) throw new Error(`Can't resume ${session.program} sessions yet.`);
@@ -82,17 +82,17 @@ export function spaceScope(space, allPanes, repos = {}, home = '') {
   if (repo && !wide(repo)) return { repo };
   return wide(folder) ? { folder } : { under: folder };
 }
-// The folders of this computer's spaces, to ask git where they are.
-export function spaceFolders(allSpaces, allPanes) {
-  return allSpaces.filter(space => !space.machine).map(space => spaceFolder(space, allPanes)).filter(Boolean);
+// The folders of the selected machine's spaces, to ask git where they are.
+export function spaceFolders(allSpaces, allPanes, machine = null) {
+  return allSpaces.filter(space => (space.machine || null) === machine).map(space => spaceFolder(space, allPanes)).filter(Boolean);
 }
 const placeKey = place => `${place.repo}\u0000${place.tree ?? ''}`;
-// Space names by place ("repo\0worktree"), for this computer's spaces whose folder's place is known.
+// Space names by place ("repo\0worktree"), for the selected machine's spaces whose folder's place is known.
 // `places`: folder → { repo, tree }, as main.js's locate() keeps them. The first space wins.
-export function spacePlaces(allSpaces, allPanes, places) {
+export function spacePlaces(allSpaces, allPanes, places, machine = null) {
   const names = new Map();
   for (const space of allSpaces) {
-    if (space.machine || !space.name) continue;
+    if ((space.machine || null) !== machine || !space.name) continue;
     const at = places[spaceFolder(space, allPanes)];
     if (at && !names.has(placeKey(at))) names.set(placeKey(at), space.name);
   }
@@ -120,12 +120,12 @@ export function branchTail(branch, place, label) {
   if (typeof branch !== 'string' || !branch || ['main', 'master', 'HEAD'].includes(branch)) return null;
   return [place.tree, label.tree ?? label.repo].some(name => sameName(name, branch)) ? null : branch;
 }
-export function matchingSpace(cwd, allSpaces, allPanes, preferredId) {
+export function matchingSpace(cwd, allSpaces, allPanes, preferredId, machine = null) {
   const target = normalizeFolder(cwd);
   if (!target.startsWith('/')) return null;
   let best = null; let specificity = -1;
   for (const space of allSpaces) {
-    if (space.machine) continue;
+    if ((space.machine || null) !== machine) continue;
     const folder = spaceFolder(space, allPanes);
     if (!folder || folder === '/' || (target !== folder && !target.startsWith(folder + '/'))) continue;
     if (folder.length > specificity || (folder.length === specificity && space.id === preferredId)) {
@@ -135,14 +135,14 @@ export function matchingSpace(cwd, allSpaces, allPanes, preferredId) {
   return best;
 }
 // The space a space is listed under in Herdr's spaces sidebar: a worktree space (a linked worktree to
-// git) sits under the first local space at its repository's main checkout; any other space is its own.
+// git) sits under the first same-machine space at its repository's main checkout; any other space is its own.
 // `places` and `repos`: folder → { repo, tree } and folder → repository, as main.js's locate() keeps them.
 export function sidebarSpace(space, allSpaces, allPanes, places, repos) {
   if (!space) return null;
   const folder = spaceFolder(space, allPanes), repo = repos[folder];
   if (!repo || !places[folder]?.tree) return space;
   return allSpaces.find(other => {
-    if (other.machine) return false;
+    if ((other.machine || null) !== (space.machine || null)) return false;
     const at = spaceFolder(other, allPanes);
     return repos[at] === repo && places[at]?.tree === null;
   }) ?? space;
@@ -154,16 +154,16 @@ export function resumeHint(session, allSpaces, allPanes, preferredId) {
   const harness = harnessOf(session);
   if (!harness) return { ok: false, text: `can't resume ${session.program} yet` };
   if (!validId(harness, session)) return { ok: false, text: 'invalid session ID' };
-  const space = matchingSpace(session.cwd, allSpaces, allPanes, preferredId);
+  const space = matchingSpace(session.cwd, allSpaces, allPanes, preferredId, session.machine);
   return { ok: true, text: space ? `in ${space.name || 'its space'}` : 'in a new space' };
 }
 export function resumePlan(session, allSpaces, allPanes, preferredId) {
-  const space = matchingSpace(session.cwd, allSpaces, allPanes, preferredId);
-  const args = resumeArgs(session, space || {id:'', machine:null});
+  const space = matchingSpace(session.cwd, allSpaces, allPanes, preferredId, session.machine);
+  const args = resumeArgs(session, space || {id:'', machine:session.machine});
   const tabName = session.description || session.title || `${harnessName(session)} session`;
   if (space) return {command:'tab.new', args:{...args, name:tabName}};
   const folder = normalizeFolder(session.cwd);
-  return {command:'space.new', args:{machine:'', folder:session.cwd, name:folder.split('/').pop() || `${harnessName(session)} sessions`,
+  return {command:'space.new', args:{machine:session.machine || '', folder:session.cwd, name:folder.split('/').pop() || `${harnessName(session)} sessions`,
     tab:tabName, argv:args.argv}};
 }
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

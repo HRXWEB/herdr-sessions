@@ -22,12 +22,21 @@ function panelPath(node, path = []) {
   return null;
 }
 
+// Run the same parser on the selected core. No remote Herdr window or shared filesystem needed.
+async function readSessions(machine, args, timeout) {
+  const helper = appHome() + '/mods/sessions-history/reader.py';
+  if (!machine) return exec('python3', ['-I', helper, ...args], { timeout });
+  const source = await exec('cat', [helper]);
+  if (source.code !== 0 || !source.stdout) throw new Error(source.stderr || 'Cannot read session helper');
+  return exec('python3', ['-I', '-c', source.stdout, '--remote', ...args], { on: machine, timeout });
+}
+
 // Opens a session again: checks it can be (reader.py --validate: valid ID, not open, folder and
 // session still there), then runs resumePlan's command. Throws what's wrong. The panel's Resume button
 // and the row menu's Resume both come here.
 async function startResume(s) {
   resumePlan(s, spaces(), panes(), focused()?.space);
-  const r = await exec('python3', ['-I', appHome() + '/mods/sessions-history/reader.py', '--validate', s.cwd, s.id]);
+  const r = await readSessions(s.machine, ['--validate', s.cwd, s.id], 30000);
   if (r.code !== 0) throw new Error((r.stderr || '').trim() || 'Project folder or session missing');
   // Resolve again after validation: spaces and their working folders may have changed.
   const plan = resumePlan(s, spaces(), panes(), focused()?.space);
@@ -53,7 +62,7 @@ export default class SessionHistory extends View {
     this.metaCache = appHome() + '/data/sessions-history/meta.json';
     this.input = InputState.new({ placeholder: 'Filter sessions…' });
     this.input.on('change', (_e, cx) => cx.notify());
-    this.helper = appHome() + '/mods/sessions-history/reader.py';
+    this.machine = null; this.userHome = home(); this.generation = 0;
     this.places = {}; this.locating = false; // folder → { repo, tree }, from git
     this.repos = {}; // folder → its repository (a worktree's main checkout), from git (null outside one)
     this.programs = {}; // program key → its entry in the app's program table (name, icon)
@@ -62,7 +71,6 @@ export default class SessionHistory extends View {
       try { this.programs = Object.fromEntries((await knownAgents()).map(p => [p.key, p])); cx.notify(); }
       catch (_e) { /* no icons: the rows keep their place for one */ }
     });
-    this.refresh(cx);
     cx.timer.every(60000, cx => { if (this.visible()) this.refresh(cx); });
     cx.timer.every(10000, cx => { if (this.visible()) this.scanActive(cx); });
   }
@@ -75,36 +83,43 @@ export default class SessionHistory extends View {
   }
   scanActive(cx) {
     if (this.scanning) return;
+    const generation = this.generation;
     this.scanning = true;
     cx.spawn(async cx => {
       try {
-        const r = await exec('python3', ['-I', this.helper, '--active'], { timeout: 10000 });
+        const r = await readSessions(this.machine, ['--active'], 10000);
+        if (generation !== this.generation) return;
         if (r.code !== 0) throw new Error(r.stderr || 'Checking open sessions failed');
         this.active = new Set(JSON.parse(r.stdout));
         cx.notify();
-      } catch (e) { this.error = String(e); cx.notify(); }
-      finally { this.scanning = false; }
+      } catch (e) { if (generation === this.generation) { this.error = String(e); cx.notify(); } }
+      finally { if (generation === this.generation) this.scanning = false; }
     });
   }
   refresh(cx) {
     if (this.loading) return;
     this.loading = true; this.error = ''; if (!this.rendering) cx.notify();
+    const generation = this.generation, machine = this.machine;
     this.scanActive(cx);
     cx.spawn(async cx => {
       try {
         // Every harness's sessions: Claude Code's, Codex's, Grok's and OpenCode's (reader.py knows where).
-        const r = await exec('python3', ['-I', this.helper, this.metaCache], { timeout: 120000 });
+        const r = await readSessions(machine, machine ? [] : [this.metaCache], 120000);
+        if (generation !== this.generation) return;
         if (r.code !== 0) throw new Error(r.stderr || 'Loading sessions failed');
-        this.rows = r.stdout.split('\n').filter(Boolean).map(line => JSON.parse(line)).sort((a,b) => b.activity-a.activity);
+        const lines = r.stdout.split('\n').filter(Boolean);
+        if (machine) this.userHome = JSON.parse(lines.shift());
+        this.rows = lines.map(line => ({ ...JSON.parse(line), machine })).sort((a,b) => b.activity-a.activity);
         this.prefetch(cx);
         this.locate(cx);
-      } catch (e) { this.error = String(e); }
+      } catch (e) { if (generation !== this.generation) return; this.error = String(e); }
       this.loading = false; cx.notify();
     });
   }
   // The top 20 closed sessions of the list get their summary made in the background, one by one,
   // so opening one shows it at once. summarize.py skips sessions with a recap or a cached summary.
   prefetch(cx) {
+    if (this.machine) return; // Keep remote transcripts out of local AI summarization.
     if (this.prefetching) { this.prefetchAgain = true; return; }
     const ids = filterSessions(this.rows, '', this.where(), this.repos)
       .filter(s => !this.active.has(s.id)).slice(0, 20).map(s => s.id).filter(id => !this.prefetched.has(id));
@@ -125,39 +140,40 @@ export default class SessionHistory extends View {
   // costs nothing once every folder is known; a new space's folder is asked the draw after it shows.
   locate(cx) {
     if (this.locating) return;
-    const want = [...this.rows.filter(s => s.exists && s.cwd).map(s => s.cwd), ...spaceFolders(spaces(), panes())];
+    const want = [...spaceFolders(spaces(), panes(), this.machine), ...this.rows.filter(s => s.exists && s.cwd).map(s => s.cwd)];
     const folders = [...new Set(want.filter(f => !(f in this.places)))];
     if (!folders.length) return;
+    const generation = this.generation;
     this.locating = true;
     cx.spawn(async cx => {
       for (const cwd of folders) {
         try {
-          const r = await exec('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { cwd, timeout: 5000 });
-          this.places[cwd] = r.code === 0 ? placeFromGit(r.stdout, cwd) : placeFromPath(cwd, home());
+          const r = await exec('git', ['rev-parse', '--path-format=absolute', '--git-common-dir', '--show-toplevel'], { cwd, on: this.machine, timeout: 5000 });
+          if (generation !== this.generation) return;
+          this.places[cwd] = r.code === 0 ? placeFromGit(r.stdout, cwd) : placeFromPath(cwd, this.userHome);
           this.repos[cwd] = r.code === 0 ? repoFromGit(r.stdout) : null;
-        } catch (_e) { this.places[cwd] = placeFromPath(cwd, home()); }
+        } catch (_e) { if (generation !== this.generation) return; this.places[cwd] = placeFromPath(cwd, this.userHome); }
       }
       this.locating = false; cx.notify();
     });
   }
-  place(s) { return this.places[s.cwd] ?? placeFromPath(s.cwd, home()); }
+  place(s) { return this.places[s.cwd] ?? placeFromPath(s.cwd, this.userHome); }
   // What the scope shows, for filterSessions: This folder is exactly the focused terminal's folder,
   // This space the focused space's repository with its worktrees, or its folder (see spaceScope), All
   // spaces everything.
-  // A terminal on another machine has no local folder: nothing.
   where() {
     if (this.scope === 'all') return null;
     const f = focused(), space = spaces().find(p => p.id === f?.space);
-    if (space?.machine) return { folder: null };
+    if ((space?.machine ?? null) !== this.machine) return { folder: null };
     if (this.scope === 'folder' || !space) return { folder: f?.cwd ?? null };
-    return spaceScope(space, panes(), this.repos, home());
+    return spaceScope(space, panes(), this.repos, this.userHome);
   }
   // A click shows the session in the list's place; only its Resume button opens it.
   open(s, cx) {
-    const d = this.opened = { session: s, summary: null, summaryLoading: true, context: null, contextLoading: true, error: '' };
+    const d = this.opened = { session: s, summary: null, summaryLoading: !s.machine, context: null, contextLoading: true, error: '' };
     cx.notify();
     // Each answer lands only if this session is still the one shown.
-    cx.spawn(async cx => {
+    if (!s.machine) cx.spawn(async cx => {
       try {
         const r = await exec('python3', ['-I', this.summarizer, s.id, this.summaries], { timeout: 180000 });
         if (r.code !== 0) throw new Error(r.stderr || 'Loading the summary failed');
@@ -167,7 +183,7 @@ export default class SessionHistory extends View {
     });
     cx.spawn(async cx => {
       try {
-        const r = await exec('python3', ['-I', this.helper, '--context', appHome() + '/data/sessions-history/context', s.id], { timeout: 10000 });
+        const r = await readSessions(s.machine, s.machine ? ['--context', s.id] : ['--context', appHome() + '/data/sessions-history/context', s.id], 10000);
         if (r.code === 0) d.context = JSON.parse(r.stdout);
       } catch (_e) { /* no measurement: the row is left out */ }
       d.contextLoading = false; if (this.opened === d) cx.notify();
@@ -178,7 +194,7 @@ export default class SessionHistory extends View {
   // Resume session, then the copies: session ID, resume command, transcript path, folder. The Copy
   // button shows only the copies. Another copy of this mod draws it (menu) from its props.
   openMenu(s, { resume = false } = {}) {
-    const { repo, tree } = labelPlace(this.place(s), spacePlaces(spaces(), panes(), this.places));
+    const { repo, tree } = labelPlace(this.place(s), spacePlaces(spaces(), panes(), this.places, this.machine));
     const where = tree ? `${repo} › ${tree}` : repo, about = s.description || s.title;
     // Header, rows of 31 (Resume's with a 9px line under it), padding.
     openOverlay({ mod: 'sessions-history', kind: 'popup', width: 340, height: 26 + COPIES.length * 31 + (resume ? 40 : 0) + 12,
@@ -253,7 +269,16 @@ export default class SessionHistory extends View {
     if (props()?.copyMenu) return this.menu(t);
     // Opening the panel again reloads the list: sessions may have closed meanwhile.
     const shown = this.visible();
-    if (shown && this.shown === false && !checking()) {
+    const machine = spaces().find(s => s.id === focused()?.space)?.machine ?? null;
+    const changed = machine !== this.machine;
+    if (changed) {
+      // Discard stale reads even if focus goes A → B → A before a response arrives.
+      this.generation++;
+      this.machine = machine; this.userHome = machine ? '' : home();
+      this.rows = []; this.active = new Set(); this.places = {}; this.repos = {};
+      this.opened = null; this.error = ''; this.loading = this.scanning = this.locating = false;
+    }
+    if (shown && (!this.shown || changed) && !checking()) {
       this.rendering = true;
       try { this.refresh(cx); } finally { this.rendering = false; }
     }
@@ -272,9 +297,9 @@ export default class SessionHistory extends View {
     if (d) {
       // The space as Herdr's sidebar lists it: a worktree space under its main checkout's space.
       const s = d.session, all = spaces(), ps = panes();
-      const space = sidebarSpace(matchingSpace(s.cwd, all, ps, f?.space), all, ps, this.places, this.repos);
-      const at = this.place(s), place = labelPlace(at, spacePlaces(all, ps, this.places));
-      return card.child(sessionDetail(s, { ...d, pending: this.pending, spaceName: space?.name, place,
+      const space = sidebarSpace(matchingSpace(s.cwd, all, ps, f?.space, s.machine), all, ps, this.places, this.repos);
+      const at = this.place(s), place = labelPlace(at, spacePlaces(all, ps, this.places, this.machine));
+      return card.child(sessionDetail(s, { ...d, userHome: this.userHome, pending: this.pending, spaceName: space?.name, place,
         program: this.programs[s.program ?? 'claude'],
         branch: branchTail(s.branch, at, place) }, t, {
         back: (_e, cx) => this.back(cx), resume: (_e, cx) => this.resume(s, cx), copy: () => this.openMenu(s) }));
@@ -285,6 +310,7 @@ export default class SessionHistory extends View {
         // All of the count or none: in a narrow panel a lone "…" says nothing.
         .child(fitOrHide(div().text_size(12).text_color(t.dim).child(count), { end: true }))
         .child(iconButton('reload', 'mods/sessions-history/refresh.svg', (_e, cx) => this.refresh(cx), t, this.loading)))
+      .when(Boolean(this.machine), el => el.child(div().flex_none().px(12).pt(7).text_size(11.5).text_color(t.muted).truncate().child(this.machine || '')))
       .child(v_flex().flex_none().px(10).pt(10)
         .child(h_flex().h(30).flex_none().px(8).items_center().rounded(8).border_1().border_color(t.border).bg(t.background)
           .child(Input.new(this.input).flex_1().h_full().text_size(12.5).text_color(t.foreground))))
@@ -300,7 +326,7 @@ export default class SessionHistory extends View {
       return v_flex().flex_1().min_h(0).p(6).child(div().p(8).text_size(12).text_color(t.dim).child(text));
     }
     const at = Object.fromEntries(rows.map(s => [s.id, s]));
-    const names = spacePlaces(spaces(), panes(), this.places);
+    const names = spacePlaces(spaces(), panes(), this.places, this.machine);
     // Hover: a row's own .hover() isn't redrawn inside a virtual list, and rows can't have handlers,
     // so the list follows the pointer and says which row is under it. The rows are rebuilt on every
     // frame the list scrolls, so the highlight follows a scroll under a still pointer too.
