@@ -128,7 +128,7 @@ export class Preferences {
       .child(h_flex().items_center().child(div().flex_1().font_semibold().text_size(16).child('Summary Settings'))
         .child(div().text_color(t.muted).truncate().child(host)));
     if (!this.draft) return form.child(div().child(this.error || 'Loading settings…'))
-      .when(Boolean(this.error), el => el.child(button('retry', 'Retry', cx => this.load(cx), t)));
+      .when(Boolean(this.error), el => el.child(button('retry', 'Retry', (_e, cx) => this.load(cx), t)));
     const d = this.draft, agent = d.agent, off = agent === 'off';
     const valid = off || !d.autoGenerate || /^([1-9][0-9]?|100)$/.test(this.count.value());
     const row = (name, control) => h_flex().items_center().gap(10).child(div().flex_1().child(name)).child(control);
@@ -154,10 +154,10 @@ export class Preferences {
       : 'Summaries use the selected CLI and account on ' + host + '.'));
     if (this.error) form.child(div().text_size(12).text_color(t.blocked).child(this.error));
     return form.child(h_flex().items_center().gap(8).border_t(1).border_color(t.border).pt(14)
-      .child(button('reset-summary', 'Reset to defaults', cx => {
+      .child(button('reset-summary', 'Reset to defaults', (_e, cx) => {
         this.error = ''; this.apply(this.data.defaults, cx);
       }, t)).child(div().flex_1()).child(button('cancel-summary', 'Cancel', cancel, t))
-      .child(button('save-summary', this.saving ? 'Saving…' : 'Save', cx => this.save(cx), t, true,
+      .child(button('save-summary', this.saving ? 'Saving…' : 'Save', (_e, cx) => this.save(cx), t, true,
         this.saving || !valid || (this.error === this.data.error && !!this.error) ? 'Check settings' : null)));
   }
 }
