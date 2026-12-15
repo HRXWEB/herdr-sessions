@@ -109,7 +109,7 @@ One card filling the block: radius 10, 1px `border`, `background`, base type 13p
 - Codex and Grok write a line into a session when it's resumed, so a resumed session jumps to the top.
 - A running `pi` sets its own process title, so `ps` shows `pi` without its arguments, and it holds no session file open: which session it has open is only known once it writes to one. A resumed Pi session stays in the list until you send it something.
 - Codex must resume with `--no-daemon`, as Herdr starts it: a shared daemon gives later sessions the first one's identity.
-- Keep reads, Git lookups and resume validation on the selected machine. Discard stale results across machine switches. Generate summaries only for local sessions.
+- Keep reads, Git lookups and resume validation on the selected machine. Discard stale results across machine switches. Run summaries on the session host using its Claude CLI, cache and file locks. Remote calls pass the bundled reader and summarizer to Python with session IDs. Use the existing description when Claude is missing.
 - Summaries cost the person's Claude usage, also for other agents' sessions, and the background run makes up to 20 at a time.
 
 ## Done when

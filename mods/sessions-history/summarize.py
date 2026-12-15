@@ -13,9 +13,19 @@ import sys
 # path: `python3 -I` leaves this folder off sys.path. No __pycache__ in the mod's folder: Herdr
 # would take the new folder for an edit and reload the mod.
 sys.dont_write_bytecode = True
-_spec = importlib.util.spec_from_file_location('sessions_reader', Path(__file__).with_name('reader.py'))
-reader = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(reader)
+remote = __name__ == '__main__' and sys.argv[1:2] == ['--remote']
+if remote:
+    # python -c has no __file__. Load the same reader used to enumerate the remote sessions.
+    from types import ModuleType
+    reader = ModuleType('sessions_reader')
+    exec(compile(sys.argv[2], 'reader.py', 'exec'), reader.__dict__)
+    root = Path(os.environ.get('HERDR_APP_HOME') or Path.home() / '.config/herdr-app')
+    del sys.argv[1:3]
+    sys.argv.insert(2, str(root / 'data/sessions-history/summaries'))
+else:
+    _spec = importlib.util.spec_from_file_location('sessions_reader', Path(__file__).with_name('reader.py'))
+    reader = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(reader)
 
 UUID = re.compile(r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
 MAX_CHARACTERS = 1000000
@@ -31,6 +41,10 @@ PROMPT = ('You summarize a complete coding-agent session for a session history. 
 
 class GenerationError(RuntimeError):
     """Claude itself failed (not logged in, no CLI, timeout): the next session would fail the same way."""
+
+
+class MissingCLI(GenerationError):
+    pass
 
 
 def message_text(row):
@@ -139,6 +153,8 @@ def generate_summary(text):
                                 env=env, timeout=150)
     except subprocess.TimeoutExpired:
         raise GenerationError('Summary request took too long; no result was cached.')
+    except FileNotFoundError:
+        raise MissingCLI('Claude CLI is not installed on this machine.')
     except OSError:
         raise GenerationError('Claude CLI is not available to make the summary.')
     if result.returncode != 0:
@@ -199,6 +215,7 @@ def session_source(sid, at):
 
 
 if __name__ == '__main__':
+    os.umask(0o077)
     at = reader.locations()
     if sys.argv[1:2] == ['--prefetch']:
         # summarize.py --prefetch <cache> <id>...: in the background, one by one, so
@@ -213,5 +230,10 @@ if __name__ == '__main__':
         # summarize.py <id> <cache>
         sid, cache = sys.argv[1], Path(sys.argv[2])
         print(json.dumps(session_summary(session_source(sid, at), cache), ensure_ascii=False))
+    except MissingCLI:
+        print(json.dumps({'unavailable': True}))
     except (OSError, RuntimeError, reader.sqlite3.Error) as error:
+        # CLI diagnostics may quote input. Keep them on the host.
+        if remote and isinstance(error, GenerationError):
+            sys.exit('Claude could not generate a summary on the session host.')
         sys.exit(str(error))

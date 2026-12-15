@@ -1,5 +1,7 @@
 import importlib.util
 import json
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +12,34 @@ spec.loader.exec_module(summary)
 
 
 class SummaryTests(unittest.TestCase):
+    def test_remote_prefetch_and_local_open_share_one_generation(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            sid = '12345678-1234-1234-1234-123456789abc'
+            project = root / '.claude/projects/test'
+            project.mkdir(parents=True)
+            self.transcript(project / (sid + '.jsonl'))
+            cli = root / 'claude'
+            cli.write_text('#!/bin/sh\ncat >/dev/null\necho invoked >> "$HOME/calls"\nsleep 0.15\necho "Shared result."\n')
+            cli.chmod(0o700)
+            app = root / 'custom home'
+            env = {'HOME': d, 'PATH': d + ':/usr/bin:/bin', 'HERDR_APP_HOME': str(app)}
+            script = Path(summary.__file__)
+            remote = [sys.executable, '-I', '-c', script.read_text(), '--remote',
+                      script.with_name('reader.py').read_text()]
+            cache = app / 'data/sessions-history/summaries'
+            local = [sys.executable, '-I', str(script), sid, str(cache)]
+            with subprocess.Popen(remote + ['--prefetch', sid], env=env) as background:
+                result = subprocess.check_output(remote + [sid], env=env, text=True)
+                self.assertEqual(background.wait(), 0)
+            self.assertEqual(json.loads(result)['summary'], 'Shared result.')
+            cli.unlink()
+            self.assertEqual(subprocess.check_output(local, env=env, text=True), result)
+            self.assertEqual(subprocess.check_output(remote + [sid], env=env, text=True), result)
+            self.transcript(project / (sid + '.jsonl'), 'A changed session without a CLI.')
+            self.assertEqual(json.loads(subprocess.check_output(remote + [sid], env=env, text=True)), {'unavailable': True})
+            self.assertEqual((root / 'calls').read_text().splitlines(), ['invoked'])
+
     def transcript(self, path, text='Make the panel compact.'):
         path.write_text('\n'.join(json.dumps(row) for row in [
             {'type':'user','message':{'content':text}},

@@ -79,9 +79,9 @@ To update, copy the new `mods/sessions-history` folder over the old one. To remo
 
 ## Privacy
 
-Remote sessions are parsed on their host. The panel receives metadata including titles, descriptions, paths and context measurements. The metadata cache lives at `~/.cache/herdr-sessions-history/meta.json` on that host. Remote sessions use their existing descriptions without generating Claude summaries.
+Remote sessions are parsed on their host. The panel receives metadata including titles, descriptions, paths and context measurements. The metadata cache lives at `~/.cache/herdr-sessions-history/meta.json` on that host. The session host also runs Claude and stores summaries under its Herdr app home in `data/sessions-history/summaries`. Local and remote viewers share a per-session file lock and cache. The browsing machine receives the summary without fetching the full transcript.
 
-For local sessions, the following summary behavior applies. For a session without a recap of its own, the panel sends the conversation's text (without tool output) to Claude through your own `claude` program. That counts towards your Claude usage. It also happens in the background for the twenty newest sessions. Each summary is saved, so a session is only summarized again when it changes.
+For a session without a recap of its own, the panel sends the conversation's text (without tool output) to Claude through the session host's `claude` program. If that program is missing, the panel still shows existing recaps, cached summaries or session descriptions. That counts towards your Claude usage. It also happens in the background for the twenty newest sessions. Each summary is saved, so a session is only summarized again when it changes.
 
 ## License
 

@@ -23,12 +23,28 @@ function panelPath(node, path = []) {
 }
 
 // Run the same parser on the selected core. No remote Herdr window or shared filesystem needed.
+async function helperSource(name) {
+  const source = await exec('cat', [appHome() + '/mods/sessions-history/' + name]);
+  if (source.code !== 0 || !source.stdout) throw new Error(source.stderr || 'Cannot read ' + name);
+  return source.stdout;
+}
+
 async function readSessions(machine, args, timeout) {
   const helper = appHome() + '/mods/sessions-history/reader.py';
   if (!machine) return exec('python3', ['-I', helper, ...args], { timeout });
-  const source = await exec('cat', [helper]);
-  if (source.code !== 0 || !source.stdout) throw new Error(source.stderr || 'Cannot read session helper');
-  return exec('python3', ['-I', '-c', source.stdout, '--remote', ...args], { on: machine, timeout });
+  return exec('python3', ['-I', '-c', await helperSource('reader.py'), '--remote', ...args], { on: machine, timeout });
+}
+
+// Only IDs and the two bundled scripts travel to the host. It resolves its own cache and CLI.
+async function summarize(machine, args, timeout) {
+  if (machine) {
+    const script = await helperSource('summarize.py');
+    const reader = await helperSource('reader.py');
+    return exec('python3', ['-I', '-c', script, '--remote', reader, ...args], { on: machine, timeout });
+  }
+  const helper = appHome() + '/mods/sessions-history/summarize.py';
+  const cache = appHome() + '/data/sessions-history/summaries';
+  return exec('python3', ['-I', helper, args[0], cache, ...args.slice(1)], { timeout });
 }
 
 // Opens a session again: checks it can be (reader.py --validate: valid ID, not open, folder and
@@ -57,8 +73,6 @@ export default class SessionHistory extends View {
     this.pointerY = null; // the pointer over the list, in list px from its first row's top, unscrolled
     this.active = new Set(); this.scanning = false;
     this.prefetched = new Set(); this.prefetching = false; this.prefetchAgain = false;
-    this.summarizer = appHome() + '/mods/sessions-history/summarize.py';
-    this.summaries = appHome() + '/data/sessions-history/summaries';
     this.metaCache = appHome() + '/data/sessions-history/meta.json';
     this.input = InputState.new({ placeholder: 'Filter sessions…' });
     this.input.on('change', (_e, cx) => cx.notify());
@@ -119,7 +133,7 @@ export default class SessionHistory extends View {
   // The top 20 closed sessions of the list get their summary made in the background, one by one,
   // so opening one shows it at once. summarize.py skips sessions with a recap or a cached summary.
   prefetch(cx) {
-    if (this.machine) return; // Keep remote transcripts out of local AI summarization.
+    const machine = this.machine, generation = this.generation;
     if (this.prefetching) { this.prefetchAgain = true; return; }
     const ids = filterSessions(this.rows, '', this.where(), this.repos)
       .filter(s => !this.active.has(s.id)).slice(0, 20).map(s => s.id).filter(id => !this.prefetched.has(id));
@@ -127,9 +141,11 @@ export default class SessionHistory extends View {
     this.prefetching = true;
     cx.spawn(async cx => {
       try {
-        await exec('python3', ['-I', this.summarizer, '--prefetch', this.summaries, ...ids], { timeout: 600000 });
-        for (const id of ids) this.prefetched.add(id);
+        const r = await summarize(machine, ['--prefetch', ...ids], 600000);
+        if (generation !== this.generation) return;
+        if (r.code === 0) for (const id of ids) this.prefetched.add(id);
       } catch (_e) { /* best effort: a right-click still makes its own */ }
+      if (generation !== this.generation) return;
       this.prefetching = false;
       if (this.prefetchAgain) { this.prefetchAgain = false; this.prefetch(cx); }
     });
@@ -170,12 +186,12 @@ export default class SessionHistory extends View {
   }
   // A click shows the session in the list's place; only its Resume button opens it.
   open(s, cx) {
-    const d = this.opened = { session: s, summary: null, summaryLoading: !s.machine, context: null, contextLoading: true, error: '' };
+    const d = this.opened = { session: s, summary: null, summaryLoading: true, context: null, contextLoading: true, error: '' };
     cx.notify();
     // Each answer lands only if this session is still the one shown.
-    if (!s.machine) cx.spawn(async cx => {
+    cx.spawn(async cx => {
       try {
-        const r = await exec('python3', ['-I', this.summarizer, s.id, this.summaries], { timeout: 180000 });
+        const r = await summarize(s.machine, [s.id], 180000);
         if (r.code !== 0) throw new Error(r.stderr || 'Loading the summary failed');
         d.summary = JSON.parse(r.stdout);
       } catch (e) { d.error = String(e); }
@@ -274,6 +290,7 @@ export default class SessionHistory extends View {
     if (changed) {
       // Discard stale reads even if focus goes A → B → A before a response arrives.
       this.generation++;
+      this.prefetched.clear(); this.prefetching = this.prefetchAgain = false;
       this.machine = machine; this.userHome = machine ? '' : home();
       this.rows = []; this.active = new Set(); this.places = {}; this.repos = {};
       this.opened = null; this.error = ''; this.loading = this.scanning = this.locating = false;

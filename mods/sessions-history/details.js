@@ -21,7 +21,9 @@ function folder(path, userHome = home()) {
  */
 export function sessionDetail(s, st, t, { back, resume, copy }) {
   const info = { ...s, ...(st.summary ?? {}) };
-  const short = st.summaryLoading ? 'Loading summary…' : compactDescription(info);
+  const descriptionOnly = st.summary?.unavailable && !info.summary;
+  const short = st.summaryLoading ? 'Loading summary…'
+    : descriptionOnly ? (s.description || s.title || 'No description available.') : compactDescription(info);
   const fact = (label, value) => h_flex().gap(10).items_start()
     .child(div().w(84).flex_none().text_color(t.dim).child(label))
     .child(div().flex_1().min_w(0).text_color(t.foreground).child(value));
@@ -51,7 +53,7 @@ export function sessionDetail(s, st, t, { back, resume, copy }) {
         .when(Boolean(st.error), el => el.child(div().text_size(12).text_color(t.blocked).child(st.error)))
         // A recap is Claude Code's own "where we left off", in the session's language.
         .child(v_flex().gap(3)
-          .child(div().text_size(11).text_color(t.dim).child(info.summarySource === 'recap' && !st.summaryLoading ? 'Recap' : 'Summary'))
+          .child(div().text_size(11).text_color(t.dim).child(descriptionOnly ? 'Description' : info.summarySource === 'recap' && !st.summaryLoading ? 'Recap' : 'Summary'))
           .child(div().text_size(12.5).text_color(st.summaryLoading ? t.dim : t.foreground).child(short)))
         .child(v_flex().gap(6).pt(12).border_t(1).border_color(t.border).text_size(12)
           // Which harness it ran in, by its icon and name: what Resume starts again.
