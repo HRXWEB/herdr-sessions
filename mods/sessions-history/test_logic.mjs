@@ -284,3 +284,17 @@ assert.equal(logic.repoFromGit(''), null);
 for (const summarySource of ['codex', 'agy']) {
   assert.equal(logic.compactDescription({summary:'Generated result', summarySource}), 'Generated result');
 }
+
+{
+  const cwd = '/Users/me/.herdr/worktrees/modularagent/feature-a';
+  const gone = {...s, cwd, exists:false}, live = {...s, cwd:'/code/modularagent'};
+  const rows = [gone, live], repo = {repo:live.cwd};
+  assert.deepEqual(filterSessions(rows, '', repo), [live]);
+  assert.deepEqual(filterSessions(rows, 'feature-a', {folder:cwd}), []);
+  assert.deepEqual(filterSessions(rows, '', null), rows);
+  assert.deepEqual(filterSessions(rows, '', null, {}, 'never'), [live]);
+  assert.deepEqual(filterSessions(rows, 'feature-a', repo, {}, 'always'), [gone]);
+  assert.deepEqual(filterSessions(rows, '', {folder:cwd}, {}, 'always'), [gone]);
+  assert.deepEqual(filterSessions(rows, '', {repo:'/code/unrelated'}, {}, 'always'), []);
+  assert.deepEqual(filterSessions([{...gone, exists:true}], '', repo).length, 1);
+}

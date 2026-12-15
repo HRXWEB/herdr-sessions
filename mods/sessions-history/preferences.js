@@ -125,7 +125,7 @@ export class Preferences {
     const host = this.machine || this.data?.host || 'This computer';
     const form = v_flex().id('summary-preferences').track_focus(this.handle).w_full().p(20).gap(14)
       .text_color(t.foreground).text_size(13)
-      .child(h_flex().items_center().child(div().flex_1().font_semibold().text_size(16).child('Summary Settings'))
+      .child(h_flex().items_center().child(div().flex_1().font_semibold().text_size(16).child('Session Settings'))
         .child(div().text_color(t.muted).truncate().child(host)));
     if (!this.draft) return form.child(div().child(this.error || 'Loading settings…'))
       .when(Boolean(this.error), el => el.child(button('retry', 'Retry', (_e, cx) => this.load(cx), t)));
@@ -134,6 +134,11 @@ export class Preferences {
     const row = (name, control) => h_flex().items_center().gap(10).child(div().flex_1().child(name)).child(control);
     const agents = Object.entries(AGENTS).map(([id, label]) => ({ id,
       label: id === 'off' || this.data.installed[id] ? label : label + ' · Not installed' }));
+    form.child(row('Missing folders', segmented('missing', [
+      ['never', 'Hide'], ['allSpaces', 'All spaces only'], ['always', 'Show']
+    ], d.missingFolders, (value, cx) => { d.missingFolders = value; cx.notify(); }, t, true)));
+    form.child(div().text_size(12).text_color(t.muted).child('Includes sessions from deleted worktrees.'));
+    form.child(div().h(1).bg(t.border));
     form.child(row('Agent', h_flex().w(262).child(this.select(t, 'Agent', agents, agent, (id, cx) => {
       d.agent = id; this.query(cx);
     }))));

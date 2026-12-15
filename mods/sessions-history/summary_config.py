@@ -13,12 +13,14 @@ import time
 
 AGENTS = ('claude', 'codex', 'agy')
 DEFAULTS = {'agent': 'claude', 'models': {'claude': 'haiku', 'codex': '', 'agy': ''},
-            'autoGenerate': True, 'prefetchCount': 20}
+            'autoGenerate': True, 'prefetchCount': 20, 'missingFolders': 'allSpaces'}
 
 
 def validate(value):
     if not isinstance(value, dict) or value.get('agent') not in (*AGENTS, 'off'):
         raise ValueError('Invalid summary agent')
+    if value.get('missingFolders', 'allSpaces') not in ('never', 'allSpaces', 'always'):
+        raise ValueError('Invalid visibility for missing folders')
     n = value.get('prefetchCount')
     if type(n) is not int or not 1 <= n <= 100 or type(value.get('autoGenerate')) is not bool:
         raise ValueError('Invalid automatic summary settings')
@@ -37,7 +39,9 @@ def load(root):
     except FileNotFoundError:
         return DEFAULTS, 'absent'
     try:
-        return validate(json.loads(raw)['summary']), hashlib.sha256(raw).hexdigest()
+        data = json.loads(raw)
+        value = {**data['summary'], 'missingFolders': data.get('missingFolders', DEFAULTS['missingFolders'])}
+        return validate(value), hashlib.sha256(raw).hexdigest()
     except (KeyError, TypeError, ValueError):
         raise ValueError('Invalid sessions-history/config.json. Fix it or reset settings.') from None
 
@@ -66,7 +70,9 @@ def save(root, value, expected):
                 if value != DEFAULTS:
                     raise
                 (root / ('config.corrupt-' + revision + '.json')).write_bytes(raw)
-        write(path, {'summary': value})
+        summary = value.copy()
+        visibility = summary.pop('missingFolders', DEFAULTS['missingFolders'])
+        write(path, {'summary': summary, 'missingFolders': visibility})
 
 
 def environment():

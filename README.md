@@ -13,10 +13,11 @@ The panel follows the selected space's machine. **All spaces** lists closed sess
 
 Install the mod on the computer running the Herdr window. Each remote core needs Python 3, Git for worktree matching, and the agent CLI for resuming. The window runs its bundled reader through Herdr's `exec` with `on` set to the machine name. No remote mod installation is required.
 
-## Summary settings
+## Session settings
 
-Open the gear beside Refresh in the Agents panel or choose **Session Summary Settings** in the command palette. The machine shown at the top owns these settings, even when you open the dialog from another computer.
+Open the gear beside Refresh in the Agents panel or choose **Session Settings** in the command palette. The machine shown at the top owns these settings, even when you open the dialog from another computer.
 
+- **Missing folders** controls sessions whose original directory is unavailable, including deleted worktrees. **All spaces only** (default) keeps them out of This folder and This space. **Hide** hides them everywhere. **Show** includes them wherever they match. Hidden rows are excluded from background summaries. Nothing is deleted.
 - Choose **Claude**, **Codex**, **Agy** or **Off**. Off shows recaps, saved summaries and descriptions without new generation.
 - Pick a model returned by that machine’s CLI. **CLI default** omits the model override. The panel remembers a separate selection per agent and never switches providers on failure.
 - Models come from Claude's initialization response, visible entries in `codex debug models`, or `agy models`. Refresh bypasses the ten-minute cache. A failed refresh preserves the last list and selection.

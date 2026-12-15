@@ -44,6 +44,22 @@ class ConfigTests(unittest.TestCase):
         config.save(self.root, config.DEFAULTS, result['revision'])
         self.assertEqual(next(self.root.glob('config.corrupt-*.json')).read_text(), 'broken')
 
+    def test_missing_folders_upgrades_without_changing_agent(self):
+        path = self.root / 'config.json'
+        old = dict(self.settings, agent='agy', autoGenerate=False)
+        old.pop('missingFolders')
+        path.write_text(json.dumps({'summary': old}))
+        value, revision = config.load(self.root)
+        self.assertEqual(value['missingFolders'], 'allSpaces')
+        for mode in ['never', 'always', 'allSpaces']:
+            value['missingFolders'] = mode
+            config.save(self.root, value, revision)
+            saved, revision = config.load(self.root)
+            self.assertEqual(saved, value)
+            self.assertEqual(json.loads(path.read_text())['summary'], old)
+        with self.assertRaises(ValueError):
+            config.save(self.root, dict(value, missingFolders='invalid'), revision)
+
     def test_bounds(self):
         for changes in [dict(agent='shell'), dict(prefetchCount=0), dict(prefetchCount=101),
                         dict(autoGenerate='false'), dict(models={})]:

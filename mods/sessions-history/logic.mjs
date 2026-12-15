@@ -203,12 +203,14 @@ function inRepo(cwd, repo, repos) {
 // (This folder); { repo } every folder of that repository, its worktrees included, and { under } that
 // folder and everything in it (This space, see spaceScope); null everything (All spaces). `repos`:
 // folder → repository, as main.js's locate() keeps them.
-export function filterSessions(rows, query, where, repos = {}) {
+export function filterSessions(rows, query, where, repos = {}, missingFolders = 'allSpaces') {
+  // A missing cwd value means unknown, not a known folder that disappeared.
+  const showMissing = missingFolders === 'always' || (missingFolders === 'allSpaces' && where === null);
   const q = query.trim().toLowerCase();
   const inScope = s => !where || (where.repo !== undefined ? inRepo(s.cwd, where.repo, repos)
     : where.under !== undefined ? inside(s.cwd, where.under)
     : Boolean(normalizeFolder(where.folder)) && normalizeFolder(s.cwd) === normalizeFolder(where.folder));
-  return rows.filter(s => inScope(s) && `${s.title} ${s.description || ''} ${s.cwd || ''} ${s.branch || ''} ${s.id}`.toLowerCase().includes(q));
+  return rows.filter(s => (showMissing || !s.cwd || s.exists !== false) && inScope(s) && `${s.title} ${s.description || ''} ${s.cwd || ''} ${s.branch || ''} ${s.id}`.toLowerCase().includes(q));
 }
 // How long ago, in short: now, 50m, 3h, 2d, 4mo, 1y. `seconds`: epoch seconds.
 export function ago(seconds, now = Date.now()) {

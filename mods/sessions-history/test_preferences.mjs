@@ -58,7 +58,11 @@ for (const machine of [null, 'mba']) {
     fail = false;
     await click('retry');
     dialog.draft.agent = 'off';
+    await click('missing-never');
+    assert.equal(dialog.draft.missingFolders, 'never');
     await click('reset-summary');
+    assert.equal(dialog.draft.missingFolders, 'allSpaces');
+    await click('missing-always');
     assert.equal(dialog.draft.agent, 'claude');
     dialog.draft.agent = 'agy';
     dialog.draft.models.agy = 'gemini-4-hydrogen-low';
@@ -70,7 +74,9 @@ for (const machine of [null, 'mba']) {
     fail = false;
     await click('save-summary');
     assert.ok(changed && closed, dialog.error);
-    const saved = JSON.parse(readFileSync(join(root, 'data/sessions-history/config.json'), 'utf8')).summary;
+    const data = JSON.parse(readFileSync(join(root, 'data/sessions-history/config.json'), 'utf8'));
+    assert.equal(data.missingFolders, 'always');
+    const saved = data.summary;
     assert.equal(saved.agent, 'agy');
     assert.equal(saved.models.agy, 'gemini-4-hydrogen-low');
     assert.equal(saved.prefetchCount, 20);
