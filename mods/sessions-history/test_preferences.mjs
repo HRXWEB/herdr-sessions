@@ -57,11 +57,16 @@ for (const machine of [null, 'mba']) {
     dialog.error = 'offline';
     fail = false;
     await click('retry');
+    assert.equal(dialog.draft.language, 'en');
+    await click('language-zh');
+    assert.equal(dialog.draft.language, 'zh');
     dialog.draft.agent = 'off';
     await click('missing-never');
     assert.equal(dialog.draft.missingFolders, 'never');
     await click('reset-summary');
     assert.equal(dialog.draft.missingFolders, 'allSpaces');
+    assert.equal(dialog.draft.language, 'en');
+    await click('language-zh');
     await click('missing-always');
     assert.equal(dialog.draft.agent, 'claude');
     dialog.draft.agent = 'agy';
@@ -78,6 +83,7 @@ for (const machine of [null, 'mba']) {
     assert.equal(data.missingFolders, 'always');
     const saved = data.summary;
     assert.equal(saved.agent, 'agy');
+    assert.equal(saved.language, 'zh');
     assert.equal(saved.models.agy, 'gemini-4-hydrogen-low');
     assert.equal(saved.prefetchCount, 20);
   } finally { rmSync(root, {recursive:true, force:true}); }

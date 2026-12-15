@@ -21,6 +21,7 @@ Open the gear beside Refresh in the Agents panel or choose **Session Settings** 
 - Choose **Claude**, **Codex**, **Agy** or **Off**. Off shows recaps, saved summaries and descriptions without new generation.
 - Pick a model returned by that machine’s CLI. **CLI default** omits the model override. The panel remembers a separate selection per agent and never switches providers on failure.
 - Models come from Claude's initialization response, visible entries in `codex debug models`, or `agy models`. Refresh bypasses the ten-minute cache. A failed refresh preserves the last list and selection.
+- **Summary language** selects the prompt and output language for Claude, Codex and Agy. Choose **中文** (Simplified Chinese) or **English** (default). Generated summaries are cached separately by language. Existing agent recaps and saved descriptions stay in their original language.
 - Turn off **Auto-generate summaries** for on-demand generation only. When enabled, choose 1–100 recent sessions. The defaults are Claude Haiku and 20 sessions.
 - Save writes `data/sessions-history/config.json` under the host’s Herdr app home. Keep this file and `models-cache.json` out of dotfiles sync. Reset restores defaults after Save. If the file is damaged, resetting also preserves a backup.
 

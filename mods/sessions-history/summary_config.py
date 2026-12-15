@@ -12,13 +12,15 @@ import tempfile
 import time
 
 AGENTS = ('claude', 'codex', 'agy')
-DEFAULTS = {'agent': 'claude', 'models': {'claude': 'haiku', 'codex': '', 'agy': ''},
+DEFAULTS = {'agent': 'claude', 'language': 'en', 'models': {'claude': 'haiku', 'codex': '', 'agy': ''},
             'autoGenerate': True, 'prefetchCount': 20, 'missingFolders': 'allSpaces'}
 
 
 def validate(value):
     if not isinstance(value, dict) or value.get('agent') not in (*AGENTS, 'off'):
         raise ValueError('Invalid summary agent')
+    if value.get('language', 'en') not in ('en', 'zh'):
+        raise ValueError('Invalid summary language')
     if value.get('missingFolders', 'allSpaces') not in ('never', 'allSpaces', 'always'):
         raise ValueError('Invalid visibility for missing folders')
     n = value.get('prefetchCount')
@@ -40,7 +42,7 @@ def load(root):
         return DEFAULTS, 'absent'
     try:
         data = json.loads(raw)
-        value = {**data['summary'], 'missingFolders': data.get('missingFolders', DEFAULTS['missingFolders'])}
+        value = {'language': DEFAULTS['language'], **data['summary'], 'missingFolders': data.get('missingFolders', DEFAULTS['missingFolders'])}
         return validate(value), hashlib.sha256(raw).hexdigest()
     except (KeyError, TypeError, ValueError):
         raise ValueError('Invalid sessions-history/config.json. Fix it or reset settings.') from None

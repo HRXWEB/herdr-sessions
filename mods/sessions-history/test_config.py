@@ -60,6 +60,44 @@ class ConfigTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.save(self.root, dict(value, missingFolders='invalid'), revision)
 
+    def test_language_upgrade_and_save(self):
+        old = dict(self.settings, agent='codex')
+        del old['language']
+        (self.root / 'config.json').write_text(json.dumps({'summary':old}))
+        value, revision = config.load(self.root)
+        self.assertEqual(value['language'], 'en')
+        config.save(self.root, dict(value, language='zh'), revision)
+        saved, _ = config.load(self.root)
+        self.assertEqual(saved['language'], 'zh')
+        self.assertEqual(saved['agent'], 'codex')
+        with self.assertRaises(ValueError):
+            config.validate(dict(value, language='invalid'))
+
+    def test_chinese_cli_prompts(self):
+        for agent in config.AGENTS:
+            out = '摘要' if agent != 'agy' else json.dumps({'event':'result','result':{'status':'SUCCESS','response':'摘要'}})
+            with patch.object(summary.subprocess, 'run', return_value=subprocess.CompletedProcess([], 0, out)) as run:
+                self.assertEqual(summary.generate_summary('dialog', agent, 'chosen', 'zh'), '摘要')
+                argv, text = run.call_args.args[0], run.call_args.kwargs['input']
+                if agent == 'claude':
+                    self.assertEqual(argv[argv.index('--system-prompt')+1], summary.PROMPTS['zh'])
+                else:
+                    if agent == 'agy':
+                        text = json.loads(text)['message']['content']
+                    self.assertEqual(text, summary.PROMPTS['zh'] + '\n\ndialog')
+
+    def test_summary_language_cache(self):
+        source = summary.Source('example', lambda: [1], lambda: 'dialog')
+        def read(language, generate):
+            return summary.session_summary(source, self.root, generate,
+                                           settings=dict(self.settings, language=language))['summary']
+        fail = lambda _: self.fail('unexpected regeneration')
+        self.assertEqual(read('en', lambda _: 'English text'), 'English text')
+        zh = read('zh', lambda _: '中文' * 100)
+        self.assertEqual(zh, '中文' * 79 + '中…')
+        self.assertEqual(read('en', fail), 'English text')
+        self.assertEqual(read('zh', fail), zh)
+
     def test_bounds(self):
         for changes in [dict(agent='shell'), dict(prefetchCount=0), dict(prefetchCount=101),
                         dict(autoGenerate='false'), dict(models={})]:
@@ -121,6 +159,9 @@ class ConfigTests(unittest.TestCase):
                                            settings=self.settings)
         self.assertEqual(read('claude', 'haiku'), legacy['result'])
         self.assertEqual(read('off'), legacy['result'])
+        self.settings['language'] = 'zh'
+        self.assertEqual(read('claude', 'haiku', lambda _: '新摘要')['summary'], '新摘要')
+        self.settings['language'] = 'en'
         read('codex', 'a', lambda _: 'first')
         read('codex', 'b', lambda _: 'second')
         self.assertEqual(read('codex', 'a')['summary'], 'first')

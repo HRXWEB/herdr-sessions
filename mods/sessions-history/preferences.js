@@ -150,6 +150,8 @@ export class Preferences {
           (_e, cx) => { if (!this.loading) this.query(cx, true); }, t, this.loading).tooltip('Refresh models'))));
       if (this.loading || this.warning) form.child(div().text_size(12).text_color(t.muted)
         .child(this.loading ? 'Loading models…' : this.warning));
+      form.child(row('Summary language', segmented('language', [['zh', '中文'], ['en', 'English']],
+        d.language, (value, cx) => { d.language = value; cx.notify(); }, t)));
       form.child(row('Auto-generate summaries', segmented('auto', [['yes','On'], ['no','Off']],
         d.autoGenerate ? 'yes' : 'no', (v, cx) => { d.autoGenerate = v === 'yes'; cx.notify(); }, t)));
       if (d.autoGenerate) form.child(row('Recent sessions (1–100)', div().w(74).h(30).px(8).border_1()
