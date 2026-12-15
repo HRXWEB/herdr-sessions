@@ -13,6 +13,16 @@ The panel follows the selected space's machine. **All spaces** lists closed sess
 
 Install the mod on the computer running the Herdr window. Each remote core needs Python 3, Git for worktree matching, and the agent CLI for resuming. The window runs its bundled reader through Herdr's `exec` with `on` set to the machine name. No remote mod installation is required.
 
+## Summary settings
+
+Open the gear beside Refresh in the Agents panel or choose **Session Summary Settings** in the command palette. The machine shown at the top owns these settings, even when you open the dialog from another computer.
+
+- Choose **Claude**, **Codex**, **Agy** or **Off**. Off shows recaps, saved summaries and descriptions without new generation.
+- Pick a model returned by that machine’s CLI. **CLI default** omits the model override. The panel remembers a separate selection per agent and never switches providers on failure.
+- Models come from Claude's initialization response, visible entries in `codex debug models`, or `agy models`. Refresh bypasses the ten-minute cache. A failed refresh preserves the last list and selection.
+- Turn off **Auto-generate summaries** for on-demand generation only. When enabled, choose 1–100 recent sessions. The defaults are Claude Haiku and 20 sessions.
+- Save writes `data/sessions-history/config.json` under the host’s Herdr app home. Keep this file and `models-cache.json` out of dotfiles sync. Reset restores defaults after Save. If the file is damaged, resetting also preserves a backup.
+
 ## What it does
 
 - **Lists your closed sessions**, newest first, each with where it ran and its branch when that isn't `main`: from this folder, this space (its repository with all its worktrees) or all spaces.
@@ -75,13 +85,13 @@ To update, copy the new `mods/sessions-history` folder over the old one. To remo
 
 - The Herdr desktop app, on macOS or Linux. Tested with herdr-app 0.1.18.
 - Python 3 and `git`.
-- Claude Code (`claude`), logged in, for the summaries.
+- A signed-in CLI on the session host for generation (`claude`, `codex` or `agy`).
 
 ## Privacy
 
-Remote sessions are parsed on their host. The panel receives metadata including titles, descriptions, paths and context measurements. The metadata cache lives at `~/.cache/herdr-sessions-history/meta.json` on that host. The session host also runs Claude and stores summaries under its Herdr app home in `data/sessions-history/summaries`. Local and remote viewers share a per-session file lock and cache. The browsing machine receives the summary without fetching the full transcript.
+Remote sessions are parsed on their host. The panel receives metadata including titles, descriptions, paths and context measurements. The metadata cache lives at `~/.cache/herdr-sessions-history/meta.json` on that host. The session host also runs the selected CLI and stores summaries under its Herdr app home in `data/sessions-history/summaries`. Local and remote viewers share a per-session file lock and cache. The browsing machine receives the summary without fetching the full transcript.
 
-For a session without a recap of its own, the panel sends the conversation's text (without tool output) to Claude through the session host's `claude` program. If that program is missing, the panel still shows existing recaps, cached summaries or session descriptions. That counts towards your Claude usage. It also happens in the background for the twenty newest sessions. Each summary is saved, so a session is only summarized again when it changes.
+When generation is enabled and no matching cache entry or recap is available, the selected CLI receives the conversation text without tool output on standard input. This uses the account and quota on the session host. Provider retention policies apply. Codex runs in an ephemeral read-only session, Claude with tools and session persistence disabled, and Agy in sandboxed print mode. Agy may retain its own conversation history.
 
 ## License
 

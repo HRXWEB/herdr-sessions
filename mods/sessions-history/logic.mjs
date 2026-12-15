@@ -106,11 +106,8 @@ export function labelPlace(place, names) {
   const name = names.get(placeKey(place)), worktree = Boolean(place.tree);
   return name && name !== place.repo ? { repo: place.repo, tree: name, worktree } : { ...place, worktree };
 }
-// Whether the list header goes compact (6px option padding instead of 9) in a panel this wide (logical px).
-// Its options are 236px wide, then two 8px gaps and the 22px refresh button, in 10px padding and a 1px
-// border: 296px with the count at nothing. Narrower, the button would run out of the panel; compact
-// saves 18px, so it fits down to the panel's 280px minimum.
-export const compactHeader = width => width < 300;
+// Leave room for the settings and refresh buttons and a two-digit session count.
+export const compactHeader = width => width < 400;
 // The branch a row shows after its place ("webshop ⎇ feat/login"), as Herdr's spaces sidebar shows only
 // what's unusual: not main, master or HEAD (detached), and not when the name shown (`label`, from
 // labelPlace) or the worktree's folder (`place.tree`) already says it. Herdr names a worktree's folder
@@ -180,7 +177,7 @@ export function contextLabel(context) {
   return `${Math.round(pct * 10) / 10}%`;
 }
 export function compactDescription(session) {
-  if (!['saved', 'claude', 'recap'].includes(session.summarySource) || typeof session.summary !== 'string' || !session.summary.trim())
+  if (!['saved', 'claude', 'codex', 'agy', 'recap'].includes(session.summarySource) || typeof session.summary !== 'string' || !session.summary.trim())
     return 'No session summary saved.';
   const words = session.summary.trim().split(/\s+/).filter(Boolean);
   const result = words.length > 60 ? words.slice(0, 60).join(' ') + '…' : words.join(' ');

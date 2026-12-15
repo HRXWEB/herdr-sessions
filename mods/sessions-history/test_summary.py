@@ -26,7 +26,7 @@ class SummaryTests(unittest.TestCase):
             env = {'HOME': d, 'PATH': d + ':/usr/bin:/bin', 'HERDR_APP_HOME': str(app)}
             script = Path(summary.__file__)
             remote = [sys.executable, '-I', '-c', script.read_text(), '--remote',
-                      script.with_name('reader.py').read_text()]
+                      script.with_name('reader.py').read_text(), script.with_name('summary_config.py').read_text()]
             cache = app / 'data/sessions-history/summaries'
             local = [sys.executable, '-I', str(script), sid, str(cache)]
             with subprocess.Popen(remote + ['--prefetch', sid], env=env) as background:

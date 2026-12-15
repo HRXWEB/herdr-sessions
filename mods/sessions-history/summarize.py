@@ -1,4 +1,4 @@
-"""On-demand Claude summaries; cache successes, never change source transcripts."""
+"""On-demand agent summaries; cache successes, never change source transcripts."""
 import fcntl
 import hashlib
 import importlib.util
@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 import sys
 
 # How a Codex transcript reads, from the list's own reader, so there's one Codex parser. Loaded by
@@ -19,13 +20,18 @@ if remote:
     from types import ModuleType
     reader = ModuleType('sessions_reader')
     exec(compile(sys.argv[2], 'reader.py', 'exec'), reader.__dict__)
+    config = ModuleType('summary_config')
+    exec(compile(sys.argv[3], 'summary_config.py', 'exec'), config.__dict__)
     root = Path(os.environ.get('HERDR_APP_HOME') or Path.home() / '.config/herdr-app')
-    del sys.argv[1:3]
+    del sys.argv[1:4]
     sys.argv.insert(2, str(root / 'data/sessions-history/summaries'))
 else:
     _spec = importlib.util.spec_from_file_location('sessions_reader', Path(__file__).with_name('reader.py'))
     reader = importlib.util.module_from_spec(_spec)
     _spec.loader.exec_module(reader)
+    _config = importlib.util.spec_from_file_location('summary_config', Path(__file__).with_name('summary_config.py'))
+    config = importlib.util.module_from_spec(_config)
+    _config.loader.exec_module(config)
 
 UUID = re.compile(r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$')
 MAX_CHARACTERS = 1000000
@@ -40,7 +46,7 @@ PROMPT = ('You summarize a complete coding-agent session for a session history. 
 
 
 class GenerationError(RuntimeError):
-    """Claude itself failed (not logged in, no CLI, timeout): the next session would fail the same way."""
+    """The CLI failed (not logged in, no CLI, timeout): the next session would fail the same way."""
 
 
 class MissingCLI(GenerationError):
@@ -129,75 +135,98 @@ def opencode_source(db, sid):
                   lambda: as_text(reader.opencode_conversation(db, sid)))
 
 
-def claude_arguments():
-    settings_path = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude') / 'settings.json'
-    try:
-        settings = json.loads(settings_path.read_text())
-        # Only the auth configuration; empty setting sources keep hooks, plugins and permissions out.
-        selected = {key: settings[key] for key in ('apiKeyHelper', 'env') if key in settings}
-    except (OSError, ValueError, TypeError): selected = {}
-    # No --bare: it never reads OAuth or the keychain, so a claude.ai login would be "Not logged in".
-    return ['claude', '-p', '--settings', json.dumps(selected), '--setting-sources', '', '--strict-mcp-config',
-            '--disable-slash-commands', '--no-session-persistence', '--tools', '',
-            '--permission-mode', 'dontAsk', '--permission-prompts', 'none', '--model', SUMMARY_MODEL, '--effort', 'low',
-            '--system-prompt', PROMPT]
+def claude_arguments(model=SUMMARY_MODEL):
+    return config.claude_base() + ['--permission-mode', 'dontAsk', '--permission-prompts', 'none',
+                                   '--effort', 'low', '--system-prompt', PROMPT] + (['--model', model] if model else [])
 
 
-def generate_summary(text):
-    env = os.environ.copy()
-    # This is an isolated metadata request, not a nested agent or a resumed source session.
-    for key in ('CLAUDECODE', 'CLAUDE_CODE_SESSION_ID', 'HC_TERMINAL_ID'):
-        env.pop(key, None)
+def generate_summary(text, agent='claude', model=SUMMARY_MODEL):
+    select = ['--model', model] if model else []
+    if agent == 'claude':
+        argv = claude_arguments(model)
+    elif agent == 'codex':
+        argv = ['codex', 'exec', '--ephemeral', '--ignore-user-config', '--ignore-rules',
+                '--skip-git-repo-check', '--sandbox', 'read-only', '--color', 'never'] + select + ['-']
+        text = PROMPT + '\n\n' + text
+    elif agent == 'agy':
+        argv = ['agy', '--sandbox', '--disable-slash-commands', '--input-format', 'stream-json',
+                '--output-format', 'stream-json', '--print-timeout', '140s'] + select + ['-p', '']
+        text = json.dumps({'event': 'user', 'message': {'content': PROMPT + '\n\n' + text}}) + '\n'
+    else:
+        raise ValueError('Unsupported summary agent')
     try:
-        result = subprocess.run(claude_arguments(), input=text, capture_output=True, text=True,
-                                env=env, timeout=150)
+        with tempfile.TemporaryDirectory() as work:
+            result = subprocess.run(argv, input=text, capture_output=True, text=True,
+                                    env=config.environment(), cwd=work, timeout=150)
     except subprocess.TimeoutExpired:
-        raise GenerationError('Summary request took too long; no result was cached.')
+        raise GenerationError('Summary request timed out.')
     except FileNotFoundError:
-        raise MissingCLI('Claude CLI is not installed on this machine.')
+        raise MissingCLI(agent + ' CLI is not installed on this machine.')
     except OSError:
-        raise GenerationError('Claude CLI is not available to make the summary.')
+        raise GenerationError(agent + ' CLI could not be started.')
     if result.returncode != 0:
-        raise GenerationError('Claude summary failed: ' + (result.stderr.strip() or result.stdout.strip())[-400:])
+        raise GenerationError(agent + ' failed. Check login and model availability on the session host.')
+    if agent == 'agy':
+        for line in result.stdout.splitlines():
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get('event') == 'result':
+                body = event.get('result') or {}
+                if body.get('status') == 'SUCCESS':
+                    return body.get('response', '').strip()
+        raise GenerationError('Agy returned no successful result.')
     return result.stdout.strip()
 
 
-def cached_summary(source, cache_dir, generate=generate_summary):
-    """`source`: a Source, or a transcript file."""
+def cached_summary(source, cache_dir, generate=None, *, settings=None, guard=None):
     if isinstance(source, Path): source = file_source(source)
+    settings = settings or config.DEFAULTS
+    agent = settings['agent']
+    model = settings['models'].get(agent, '')
     cache_dir.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(source.key.encode()).hexdigest()
-    cache = cache_dir / (key + '.json')
-    # Two popups of the same session share one paid generation.
+    variant = hashlib.sha256(json.dumps([agent, model]).encode()).hexdigest()
+    cache = cache_dir / f'{key}.{variant}.json'
     with (cache_dir / (key + '.lock')).open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         before = source.stamp()
-        fingerprint = [source.key, *before, 'claude-v1', PROMPT, SUMMARY_MODEL]
-        try:
-            saved = json.loads(cache.read_text())
-            result = saved.get('result')
-            if saved.get('fingerprint') == fingerprint and isinstance(result, dict) and result.get('summarySource') == 'claude' and result.get('summary'):
-                return result
-        except (OSError, ValueError, AttributeError): pass
+        prefix = [source.key, *before]
+        fingerprint = [*prefix, agent + '-v1', PROMPT, model]
+        candidates = [cache]
+        if agent == 'off':
+            candidates = sorted(cache_dir.glob(key + '.*json'), key=lambda p: p.stat().st_mtime_ns, reverse=True)
+        elif agent == 'claude' and model in ('haiku', SUMMARY_MODEL):
+            candidates.append(cache_dir / (key + '.json'))
+        for path in candidates:
+            try:
+                saved = json.loads(path.read_text())
+                result, stamp = saved['result'], saved['fingerprint']
+                legacy = agent == 'claude' and stamp == [*prefix, 'claude-v1', PROMPT, SUMMARY_MODEL] and path != cache
+                match = stamp[:len(prefix)] == prefix if agent == 'off' else stamp == fingerprint or legacy
+                if match and result.get('summary') and (agent == 'off' or result.get('summarySource') == agent):
+                    return result
+            except (OSError, ValueError, TypeError, AttributeError, KeyError):
+                continue
+        if agent == 'off' or (guard and not guard()):
+            return {'unavailable': True}
         text = source.text()
-        output = generate(text)
+        output = generate(text) if generate else generate_summary(text, agent, model)
         if not isinstance(output, str) or not output.strip():
-            raise RuntimeError('Claude returned no summary; nothing was cached.')
+            raise GenerationError(agent + ' returned no summary.')
         words = output.strip().split()
-        result = {'summary': ' '.join(words[:60]) + ('…' if len(words) > 60 else ''), 'summarySource': 'claude'}
+        result = {'summary': ' '.join(words[:60]) + ('…' if len(words) > 60 else ''), 'summarySource': agent}
         if source.stamp() == before:
-            tmp = cache.with_suffix('.' + str(os.getpid()) + '.tmp')
-            tmp.write_text(json.dumps({'fingerprint': fingerprint, 'result': result}, ensure_ascii=False))
-            tmp.replace(cache)
+            config.write(cache, {'fingerprint': fingerprint, 'result': result})
         return result
 
 
-def session_summary(source, cache_dir, generate=generate_summary):
-    """`source`: a Source, or a transcript file."""
+def session_summary(source, cache_dir, generate=None, **kwargs):
     if isinstance(source, Path): source = file_source(source)
     text = source.recap()
     if text: return {'summary': text, 'summarySource': 'recap'}
-    return cached_summary(source, cache_dir, generate)
+    return cached_summary(source, cache_dir, generate, **kwargs)
 
 
 def session_file(root, sid, codex_root=None, grok_root=None, pi_root=None):
@@ -217,23 +246,28 @@ def session_source(sid, at):
 if __name__ == '__main__':
     os.umask(0o077)
     at = reader.locations()
-    if sys.argv[1:2] == ['--prefetch']:
-        # summarize.py --prefetch <cache> <id>...: in the background, one by one, so
-        # opening one finds it cached. A session that can't be summarized doesn't stop the rest.
-        cache = Path(sys.argv[2])
-        for sid in sys.argv[3:]:
-            try: session_summary(session_source(sid, at), cache)
-            except GenerationError: break
-            except (OSError, RuntimeError, reader.sqlite3.Error): continue
-        sys.exit(0)
+    cache = Path(sys.argv[2])
     try:
-        # summarize.py <id> <cache>
-        sid, cache = sys.argv[1], Path(sys.argv[2])
-        print(json.dumps(session_summary(session_source(sid, at), cache), ensure_ascii=False))
+        settings, revision = config.load(cache.parent)
+        def current():
+            return config.load(cache.parent)[1] == revision
+
+        if sys.argv[1] == '--prefetch':
+            if settings['agent'] == 'off' or not settings['autoGenerate']:
+                sys.exit(0)
+            for sid in sys.argv[3:3 + settings['prefetchCount']]:
+                if not current():
+                    break
+                try:
+                    session_summary(session_source(sid, at), cache, settings=settings, guard=current)
+                except GenerationError:
+                    break
+                except (OSError, RuntimeError, reader.sqlite3.Error):
+                    continue
+        else:
+            source = session_source(sys.argv[1], at)
+            print(json.dumps(session_summary(source, cache, settings=settings, guard=current), ensure_ascii=False))
     except MissingCLI:
         print(json.dumps({'unavailable': True}))
-    except (OSError, RuntimeError, reader.sqlite3.Error) as error:
-        # CLI diagnostics may quote input. Keep them on the host.
-        if remote and isinstance(error, GenerationError):
-            sys.exit('Claude could not generate a summary on the session host.')
+    except (OSError, RuntimeError, reader.sqlite3.Error, ValueError) as error:
         sys.exit(str(error))

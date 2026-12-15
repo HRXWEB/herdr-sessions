@@ -1,1 +1,8 @@
-{"place":"none"}
+{
+  "place": "none",
+  "title": "Summary Settings",
+  "overlay": { "kind": "dialog", "width": 464 },
+  "palette": [
+    { "title": "Session Summary Settings…", "command": "mod.open", "args": { "name": "sessions-history" } }
+  ]
+}

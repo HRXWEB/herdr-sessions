@@ -1,6 +1,6 @@
 The icons in this folder come from two projects:
 
-- files.svg, terminal.svg, file-text.svg, folder.svg, play.svg and refresh.svg (Lucide's rotate-cw)
+- settings.svg, files.svg, terminal.svg, file-text.svg, folder.svg, play.svg and refresh.svg (Lucide's rotate-cw)
   are Lucide icons (https://lucide.dev), under the Lucide license below.
 - branch.svg is the branch icon the Herdr app ships as mods/workspace-chrome/branch.svg
   (https://github.com/herdrdev/herdr-app), unchanged, under the Apache License 2.0 below.

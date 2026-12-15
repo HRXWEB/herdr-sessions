@@ -117,10 +117,11 @@ assert.deepEqual(logic.placeFromPath('/Users/me/', '/Users/me'), {repo:'~', tree
 }
 // The list header goes compact below 300px: at 296px the options, two gaps and the refresh button
 // fill it with the count at nothing, so narrower would push the button out.
+assert.equal(logic.compactHeader(400), false);
 assert.equal(logic.compactHeader(280), true);
 assert.equal(logic.compactHeader(299), true);
-assert.equal(logic.compactHeader(300), false);
-assert.equal(logic.compactHeader(368), false);
+assert.equal(logic.compactHeader(300), true);
+assert.equal(logic.compactHeader(368), true);
 // The branch after a row's place ("webshop ⎇ feat/login"), only when it says something: not main,
 // master or HEAD, and not when the name shown or the worktree's folder already says it (Herdr names a
 // worktree's folder after its branch, slashes as dashes).
@@ -279,4 +280,7 @@ assert.equal(logic.repoFromGit(''), null);
   assert.equal(fresh.args.machine, 'mbp14');
   assert.deepEqual(logic.spaceFolders(candidates, [], 'mbp14'), [s.cwd]);
   assert.equal(logic.spacePlaces(candidates, [], {[s.cwd]:{repo:'test'}}, 'mbp14').size, 1);
+}
+for (const summarySource of ['codex', 'agy']) {
+  assert.equal(logic.compactDescription({summary:'Generated result', summarySource}), 'Generated result');
 }

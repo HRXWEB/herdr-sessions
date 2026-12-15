@@ -1,9 +1,10 @@
 import { View, div, svg } from 'gpui-kit';
 import { v_flex, h_flex, InputState, Input, Scrollbar, VirtualListScrollHandle, v_virtual_list } from 'gpui-base';
 import { exec, home, appHome, checking, theme, run, focused, spaces, panes, layout, knownAgents, settings,
-  props, openOverlay, closeOverlay, notify } from 'herdr';
+  props, openOverlay, closeOverlay, notify, shared } from 'herdr';
 import { resumePlan, resumeHint, matchingSpace, compactHeader, filterSessions, spaceScope, repoFromGit, ago, sessionState, placeFromGit, placeFromPath,
   spaceFolders, spacePlaces, labelPlace, branchTail, sidebarSpace, RESUME_ITEM, COPIES, copyValues } from './logic.mjs';
+import { Preferences, preferences, CHANGE } from './preferences.js';
 import { sessionDetail } from './details.js';
 import { segmented, iconButton, placeLine, fitOrHide, agentIcon } from './ui.js';
 
@@ -35,12 +36,13 @@ async function readSessions(machine, args, timeout) {
   return exec('python3', ['-I', '-c', await helperSource('reader.py'), '--remote', ...args], { on: machine, timeout });
 }
 
-// Only IDs and the two bundled scripts travel to the host. It resolves its own cache and CLI.
+// Only IDs and the bundled scripts travel to the host. It resolves its own cache and CLI.
 async function summarize(machine, args, timeout) {
   if (machine) {
     const script = await helperSource('summarize.py');
     const reader = await helperSource('reader.py');
-    return exec('python3', ['-I', '-c', script, '--remote', reader, ...args], { on: machine, timeout });
+    const config = await helperSource('summary_config.py');
+    return exec('python3', ['-I', '-c', script, '--remote', reader, config, ...args], { on: machine, timeout });
   }
   const helper = appHome() + '/mods/sessions-history/summarize.py';
   const cache = appHome() + '/data/sessions-history/summaries';
@@ -66,6 +68,12 @@ export default class SessionHistory extends View {
       this.at = Math.max(0, this.menuItems(props()).findIndex(it => !it.off)); this.pending = false;
       this.handle = cx.focus_handle(); this.handle.focus(); return;
     }
+    if (props()?.overlay || props()?.preferences) {
+      const machine = props()?.preferences ? props().machine : spaces().find(s => s.id === focused()?.space)?.machine;
+      this.preferences = new Preferences(machine || null, cx);
+      return;
+    }
+    this.change = shared(CHANGE);
     this.rows = []; this.scope = 'space'; this.loading = false; this.error = ''; this.pending = false; this.lastLaunch = 0;
     this.opened = null; // { session, summary, summaryLoading, context, contextLoading, error }
     this.narrow = false; // the panel is narrower than the list header's full width (compactHeader)
@@ -130,24 +138,33 @@ export default class SessionHistory extends View {
       this.loading = false; cx.notify();
     });
   }
-  // The top 20 closed sessions of the list get their summary made in the background, one by one,
-  // so opening one shows it at once. summarize.py skips sessions with a recap or a cached summary.
+  // Each host controls its own budget. Re-read it on refresh, including changes made by other viewers.
   prefetch(cx) {
     const machine = this.machine, generation = this.generation;
     if (this.prefetching) { this.prefetchAgain = true; return; }
-    const ids = filterSessions(this.rows, '', this.where(), this.repos)
-      .filter(s => !this.active.has(s.id)).slice(0, 20).map(s => s.id).filter(id => !this.prefetched.has(id));
-    if (!ids.length) return;
+    const rows = filterSessions(this.rows, '', this.where(), this.repos).filter(s => !this.active.has(s.id));
+    if (!rows.length) return;
     this.prefetching = true;
     cx.spawn(async cx => {
       try {
-        const r = await summarize(machine, ['--prefetch', ...ids], 600000);
+        const { config, revision, error } = await preferences(machine, 'get');
         if (generation !== this.generation) return;
-        if (r.code === 0) for (const id of ids) this.prefetched.add(id);
-      } catch (_e) { /* best effort: a right-click still makes its own */ }
-      if (generation !== this.generation) return;
-      this.prefetching = false;
-      if (this.prefetchAgain) { this.prefetchAgain = false; this.prefetch(cx); }
+        if (error) { this.error = error; cx.notify(); return; }
+        if (!config.autoGenerate || config.agent === 'off') return;
+        if (this.revision !== revision) { this.prefetched.clear(); this.revision = revision; }
+        const wanted = rows.slice(0, config.prefetchCount)
+          .filter(s => !this.prefetched.has(s.id + '/' + s.activity));
+        if (!wanted.length) return;
+        const r = await summarize(machine, ['--prefetch', ...wanted.map(s => s.id)], 600000);
+        if (generation === this.generation && r.code === 0)
+          for (const s of wanted) this.prefetched.add(s.id + '/' + s.activity);
+      } catch (_e) { /* Opening a session reports the error and allows retry. */ }
+      finally {
+        if (generation === this.generation) {
+          this.prefetching = false;
+          if (this.prefetchAgain) { this.prefetchAgain = false; this.prefetch(cx); }
+        }
+      }
     });
   }
   // "repo › worktree" for every session folder that still exists and every space's folder (to find
@@ -283,6 +300,7 @@ export default class SessionHistory extends View {
   render(cx) {
     const t = theme();
     if (props()?.copyMenu) return this.menu(t);
+    if (this.preferences) return this.preferences.render(t);
     // Opening the panel again reloads the list: sessions may have closed meanwhile.
     const shown = this.visible();
     const machine = spaces().find(s => s.id === focused()?.space)?.machine ?? null;
@@ -295,7 +313,9 @@ export default class SessionHistory extends View {
       this.rows = []; this.active = new Set(); this.places = {}; this.repos = {};
       this.opened = null; this.error = ''; this.loading = this.scanning = this.locating = false;
     }
-    if (shown && (!this.shown || changed) && !checking()) {
+    const updated = this.change !== shared(CHANGE);
+    this.change = shared(CHANGE);
+    if (shown && (!this.shown || changed || updated) && !checking()) {
       this.rendering = true;
       try { this.refresh(cx); } finally { this.rendering = false; }
     }
@@ -326,6 +346,10 @@ export default class SessionHistory extends View {
         .child(segmented('scope', SCOPES, this.scope, (k, cx) => { this.scope = k; this.prefetch(cx); cx.notify(); }, t, this.narrow))
         // All of the count or none: in a narrow panel a lone "…" says nothing.
         .child(fitOrHide(div().text_size(12).text_color(t.dim).child(count), { end: true }))
+        .child(iconButton('summary-settings', 'mods/sessions-history/settings.svg', () => {
+          openOverlay({ mod: 'sessions-history', kind: 'dialog', width: 464,
+            props: { preferences: true, machine: this.machine } });
+        }, t).tooltip('Summary settings'))
         .child(iconButton('reload', 'mods/sessions-history/refresh.svg', (_e, cx) => this.refresh(cx), t, this.loading)))
       .when(Boolean(this.machine), el => el.child(div().flex_none().px(12).pt(7).text_size(11.5).text_color(t.muted).truncate().child(this.machine || '')))
       .child(v_flex().flex_none().px(10).pt(10)
