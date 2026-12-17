@@ -1,8 +1,8 @@
 {
   "place": "none",
-  "title": "Session Settings",
-  "overlay": { "kind": "dialog", "width": 464 },
+  "title": "Session History",
+  "overlay": { "kind": "dialog", "width": 720, "height": 580 },
   "palette": [
-    { "title": "Session Settings…", "words": "summary agent missing folders worktrees", "command": "mod.open", "args": { "name": "sessions-history" } }
+    { "title": "Session History…", "words": "sessions resume history agents summary settings", "command": "mod.open", "args": { "name": "sessions-history" } }
   ]
 }

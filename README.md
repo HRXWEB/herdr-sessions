@@ -15,7 +15,7 @@ Install the mod on the computer running the Herdr window. Each remote core needs
 
 ## Session settings
 
-Open the gear beside Refresh in the Agents panel or choose **Session Settings** in the command palette. The machine shown at the top owns these settings, even when you open the dialog from another computer.
+Choose **Session History** in the command palette to open the session list. Resuming a session closes the dialog. To change settings, open the gear beside Refresh in the session list. The machine shown at the top owns these settings, even when you open the dialog from another computer.
 
 - **Missing folders** controls sessions whose original directory is unavailable, including deleted worktrees. **All spaces only** (default) keeps them out of This folder and This space. **Hide** hides them everywhere. **Show** includes them wherever they match. Hidden rows are excluded from background summaries. Nothing is deleted.
 - Choose **Claude**, **Codex**, **Agy** or **Off**. Off shows recaps, saved summaries and descriptions without new generation.

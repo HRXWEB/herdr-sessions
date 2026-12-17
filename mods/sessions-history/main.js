@@ -68,11 +68,11 @@ export default class SessionHistory extends View {
       this.at = Math.max(0, this.menuItems(props()).findIndex(it => !it.off)); this.pending = false;
       this.handle = cx.focus_handle(); this.handle.focus(); return;
     }
-    if (props()?.overlay || props()?.preferences) {
-      const machine = props()?.preferences ? props().machine : spaces().find(s => s.id === focused()?.space)?.machine;
-      this.preferences = new Preferences(machine || null, cx);
+    if (props()?.preferences) {
+      this.preferences = new Preferences(props().machine || null, cx);
       return;
     }
+    this.listOverlay = props()?.overlay;
     this.change = shared(CHANGE);
     this.options = null;
     this.rows = []; this.scope = 'space'; this.loading = false; this.error = ''; this.pending = false; this.lastLaunch = 0;
@@ -100,6 +100,7 @@ export default class SessionHistory extends View {
   // Shown now? Not while a node on the way is hidden, or a stack on the way shows another child
   // (the tab bar's side panel shows Files, Changes, GitHub or this).
   visible() {
+    if (this.listOverlay) return true;
     const path = panelPath(layout());
     return Boolean(path) && path.every((node, i) => !node.hidden &&
       (node.type !== 'stack' || (node.active ?? node.children?.[0]?.id) === path[i + 1]?.id));
@@ -240,7 +241,7 @@ export default class SessionHistory extends View {
     const where = tree ? `${repo} › ${tree}` : repo, about = s.description || s.title;
     // Header, rows of 31 (Resume's with a 9px line under it), padding.
     openOverlay({ mod: 'sessions-history', kind: 'popup', width: 340, height: 26 + COPIES.length * 31 + (resume ? 40 : 0) + 12,
-      props: { copyMenu: true, title: about && about !== where ? `${where} · ${about}` : where, values: copyValues(s),
+      props: { copyMenu: true, listOverlay: this.listOverlay, title: about && about !== where ? `${where} · ${about}` : where, values: copyValues(s),
         resume: resume ? { session: s, ...resumeHint(s, spaces(), panes(), focused()?.space) } : null } });
   }
   // The menu's rows, each with the value it shows on its right and whether it's greyed out (`off`).
@@ -262,7 +263,10 @@ export default class SessionHistory extends View {
   resumeFromMenu(p, cx) {
     this.pending = true; cx.notify();
     cx.spawn(async () => {
-      try { await startResume(p.resume.session); }
+      try {
+        await startResume(p.resume.session);
+        if (p.listOverlay) closeOverlay(p.listOverlay);
+      }
       catch (e) { notify({ title: "Couldn't resume the session", body: e?.message ?? String(e), level: 'error', timeout: 6000 }); }
       closeOverlay(p.overlay);
     });
@@ -299,6 +303,7 @@ export default class SessionHistory extends View {
     cx.spawn(async cx => {
       try {
         await startResume(s);
+        if (this.listOverlay) { closeOverlay(this.listOverlay); return; }
         this.lastLaunch = Date.now();
         // It runs now, so it leaves the list of closed sessions: back to the list.
         if (this.opened === d) this.opened = null;
