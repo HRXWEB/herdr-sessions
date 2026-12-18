@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -329,13 +330,44 @@ class CodexTests(unittest.TestCase):
             self.assertEqual(list(reader.sessions(Path(d) / 'no-claude', active={CODEX_ID}, codex_root=root)), [])
 
     def test_open_codex_sessions(self):
-        # lsof -Fn: p<pid> then n<file> for each open file.
+        # lsof -Fpn: p<pid> then n<file> for each open file.
         out = f'p123\nn/dev/null\nn/Users/me/.codex/sessions/2026/11/24/rollout-2026-11-24T15-13-08-{CODEX_ID}.jsonl\n' \
               'n/Users/me/.codex/sessions/2026/11/16/rollout-2026-11-16T21-31-00-01a1e60e-0e7d-7aa1-872c-d9e9e7d240d9_01a1e60e-5192-7342-9bf5-692b7074ed1a.jsonl\n'
         class Done: stdout = out; returncode = 0
         self.assertEqual(reader.codex_open_ids(run=lambda *a, **k: Done()), {CODEX_ID})
         def fails(*a, **k): raise OSError('no lsof')
         self.assertEqual(reader.codex_open_ids(run=fails), set())
+
+    def test_codex_forks_are_resolved_per_process(self):
+        with tempfile.TemporaryDirectory() as d:
+            a, b, c = [CODEX_ID[:-1] + digit for digit in '123']
+            paths = {sid: Path(d) / f'rollout-2026-11-24T15-13-08-{sid}.jsonl' for sid in (a, b, c)}
+
+            def write(sid, second, parent=None):
+                meta = {'id': sid, 'timestamp': f'2026-01-01T00:00:0{second}Z', 'forked_from_id': parent}
+                paths[sid].write_text(json.dumps({'type': 'session_meta', 'payload': meta}) + '\n')
+                stamp = reader.epoch_ms(meta['timestamp']) / 1000
+                os.utime(paths[sid], (stamp, stamp))
+
+            def active(*groups):
+                out = ''.join(f'p{pid}\n' + ''.join(f'n{paths[sid]}\n' for sid in group)
+                              for pid, group in enumerate(groups, 1))
+                return reader.codex_open_ids(run=lambda *args, **kwargs: subprocess.CompletedProcess(args, 0, out))
+
+            write(a, 1)
+            write(b, 2, a)
+            write(c, 3)
+            self.assertEqual(active([b, a]), {b})
+            self.assertEqual(active([a, b], [a]), {a, b})
+            self.assertEqual(active([a, c]), {a, c})
+            write(c, 3, b)
+            self.assertEqual(active([a, b, c]), {c})
+            os.utime(paths[a], (paths[c].stat().st_mtime,) * 2)
+            self.assertEqual(active([a, b]), {a, b})
+            paths[c].write_text('{')
+            self.assertEqual(active([b, c]), {b, c})
+            paths[c].unlink()
+            self.assertEqual(active([b, c]), {b, c})
 
 
 GROK_ID = '01a20e1e-d7c2-7bf2-81b3-c426e21ee4de'

@@ -234,15 +234,40 @@ def codex_thread_names(index):
     return names
 
 
+def codex_process_ids(files):
+    """Codex can keep a fork's parent open after switching to the child."""
+    active = set(files)
+    if len(files) < 2: return active
+    forks = {}
+    for sid, path in files.items():
+        try:
+            with path.open('rb') as stream:
+                record = json.loads(stream.readline(LIMIT))
+        except (OSError, ValueError): continue
+        if not isinstance(record, dict): continue
+        kind, meta = codex_item(record)
+        if kind != 'session_meta' or meta.get('id') != sid: continue
+        forks[sid] = (meta.get('forked_from_id'), epoch_ms(meta.get('timestamp')))
+    for sid, (parent, started) in forks.items():
+        if not isinstance(parent, str) or parent not in forks or parent == sid or started is None: continue
+        try: modified = files[parent].stat().st_mtime_ns
+        except OSError: continue
+        if modified < started * 1_000_000: active.discard(parent)
+    return active
+
+
 def codex_open_ids(run=subprocess.run):
-    """Codex sessions open now: the transcripts a running Codex holds open. None found when lsof fails."""
-    try: result = run(['lsof', '-w', '-Fn', '-c', '/^codex/i'], capture_output=True, text=True, timeout=5)
+    """Resolve forks per process so a parent resumed elsewhere stays active."""
+    try: result = run(['lsof', '-w', '-Fpn', '-c', '/^codex/i'], capture_output=True, text=True, timeout=5)
     except (OSError, subprocess.TimeoutExpired): return set()
-    ids = set()
+    processes = {}
+    pid = None
     for line in (result.stdout or '').splitlines():
-        found = CODEX_FILE.fullmatch(line[1:].rsplit('/', 1)[-1]) if line.startswith('n') else None
-        if found: ids.add(found['id'])
-    return ids
+        if line.startswith('p'): pid = line[1:]
+        elif line.startswith('n') and pid:
+            found = CODEX_FILE.fullmatch(line[1:].rsplit('/', 1)[-1])
+            if found: processes.setdefault(pid, {})[found['id']] = Path(line[1:])
+    return {sid for files in processes.values() for sid in codex_process_ids(files)}
 
 
 def records(path):
